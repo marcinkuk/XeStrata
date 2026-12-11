@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <string>
 
@@ -32,6 +33,14 @@ void note_short_lock(size_t asked, size_t got, const std::string& note) {
 
 size_t lock_range(const void* p, size_t bytes) {
     if (p == nullptr || bytes == 0) return 0;
+    // XESTRATA_PARK_LOCK=0 leaves parked K/V pageable: on hosts where the model's mapped-file tier alone
+    // exceeds RAM, locking the parking starves the expert page cache and turns expert reads into stalled
+    // synchronous copies; the MemAvailable-based cap cannot see that mapped files are already the pressure.
+    static const bool park_lock_off = [] {
+        const char* v = std::getenv("XESTRATA_PARK_LOCK");
+        return v != nullptr && std::string(v) == "0";
+    }();
+    if (park_lock_off) return 0;
     const strata::platform::LockResult r = strata::platform::lock_resident(const_cast<void*>(p), bytes);
     if (r.locked_bytes < bytes) note_short_lock(bytes, r.locked_bytes, r.note);
     return static_cast<size_t>(r.locked_bytes);
